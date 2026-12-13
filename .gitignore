@@ -1,3 +1,10 @@
+# Dependencies
 node_modules/
-.env
+
+# Environment variables and secrets
+.env*
+!.env.example
+
+# Operating system files
 .DS_Store
+Thumbs.db
