@@ -60,27 +60,109 @@ app.get('/', (req, res) => {
   res.sendFile(path.join(__dirname, 'Frontend', 'main.html'));
 });
 
+
 app.post('/api/resultado', async (req, res) => {
-  const { equipo1_id, equipo2_id, score_equipo1, score_equipo2 } = req.body;
+  const {
+    equipo1_id,
+    equipo2_id,
+    score_equipo1,
+    score_equipo2,
+    liga_id
+  } = req.body;
+
+  // Validate team and league IDs
+  const ids = [equipo1_id, equipo2_id, liga_id];
+
+  if (!ids.every(id => Number.isSafeInteger(id) && id > 0)) {
+    return res.status(400).json({
+      error: 'Invalid team or league IDs'
+    });
+  }
+
+  if (equipo1_id === equipo2_id) {
+    return res.status(400).json({
+      error: 'A team cannot play against itself'
+    });
+  }
+
+  // Validate match score (Best of 3)
+  const validScores =
+    Number.isInteger(score_equipo1) &&
+    Number.isInteger(score_equipo2) &&
+    score_equipo1 >= 0 &&
+    score_equipo2 >= 0 &&
+    score_equipo1 <= 2 &&
+    score_equipo2 <= 2 &&
+    (
+      (score_equipo1 === 2 && score_equipo2 <= 1) ||
+      (score_equipo2 === 2 && score_equipo1 <= 1)
+    );
+
+  if (!validScores) {
+    return res.status(400).json({
+      error: 'Invalid match score. Expected 2-0, 2-1, 0-2 or 1-2.'
+    });
+  }
+
   const query = `
     UPDATE partidos
     SET score_equipo1 = ?, score_equipo2 = ?
-    WHERE equipo1_id = ? AND equipo2_id = ?
+    WHERE equipo1_id = ?
+      AND equipo2_id = ?
+      AND liga_id = ?
   `;
 
   try {
-    const [results] = await pool.query(query, [score_equipo1, score_equipo2, equipo1_id, equipo2_id]);
-    console.log(`✅ Resultado actualizado: ${results.affectedRows} filas modificadas`);
-    res.status(200).json({ message: 'Resultado actualizado', actualizados: results.affectedRows });
+    // Check whether the match exists
+    const [matches] = await pool.query(
+      `SELECT id FROM partidos
+       WHERE equipo1_id = ?
+         AND equipo2_id = ?
+         AND liga_id = ?`,
+      [equipo1_id, equipo2_id, liga_id]
+    );
+
+    if (matches.length === 0) {
+      return res.status(404).json({
+        error: 'Match not found for the specified league'
+      });
+    }
+
+    const [results] = await pool.query(query, [
+      score_equipo1,
+      score_equipo2,
+      equipo1_id,
+      equipo2_id,
+      liga_id
+    ]);
+
+    console.log(
+      `Match ${matches[0].id} updated: ${score_equipo1}-${score_equipo2}`
+    );
+
+    return res.status(200).json({
+      message: 'Match result updated successfully',
+      match_id: matches[0].id,
+      score_equipo1,
+      score_equipo2
+    });
+
   } catch (err) {
-    console.error('❌ Error al actualizar el resultado:', err);
-    res.status(500).json({ error: 'Error al actualizar el resultado' });
+    console.error('Error updating match result:', err);
+
+    return res.status(500).json({
+      error: 'Internal server error while updating match result'
+    });
   }
 });
 
+
 app.get('/api/clasificacion', async (req, res) => {
-  const ligaId = req.query.liga_id;
-  if (!ligaId) return res.status(400).json({ error: 'liga_id es requerido' });
+  const ligaId = Number(req.query.liga_id);
+
+  if (!Number.isSafeInteger(ligaId) || ligaId <= 0) {
+    return res.status(400).json({ error: 'ID de liga no válido' });
+  }
 
   try {
     const [equipos] = await pool.query(`
@@ -102,7 +184,10 @@ app.get('/api/clasificacion', async (req, res) => {
                           WHEN p.equipo2_id = e.id THEN p.score_equipo1
                           ELSE 0 END), 0) AS mapas_perdidos
       FROM equipos e
-      LEFT JOIN partidos p ON (e.id = p.equipo1_id OR e.id = p.equipo2_id) AND p.liga_id = ?
+      LEFT JOIN partidos p
+      ON (e.id = p.equipo1_id OR e.id = p.equipo2_id)
+      AND p.liga_id = ?
+      AND p.resultado_confirmado = 1
       WHERE e.liga_id = ?
       GROUP BY e.id, e.nombre, e.grupo, e.logo
     `, [ligaId, ligaId]);
@@ -183,21 +268,32 @@ app.get('/api/partidos', async (req, res) => {
 });
 
 app.post('/api/inicializar-resultados', async (req, res) => {
+  const liga_id = Number(req.body.liga_id);
+
+  if (!Number.isSafeInteger(liga_id) || liga_id <= 0) {
+    return res.status(400).json({ error: 'ID de liga no válido' });
+  }
+
   const query = `
     UPDATE partidos
     SET score_equipo1 = 0, score_equipo2 = 0
-    WHERE resultado_confirmado = 0 OR resultado_confirmado IS NULL
+    WHERE liga_id = ?
+      AND (resultado_confirmado = 0 OR resultado_confirmado IS NULL)
   `;
 
   try {
-    const [results] = await pool.query(query);
-    res.status(200).json({ message: 'Resultados inicializados', actualizados: results.affectedRows });
+    const [results] = await pool.query(query, [liga_id]);
+
+    res.status(200).json({
+      message: 'Resultados inicializados',
+      liga_id,
+      actualizados: results.affectedRows
+    });
   } catch (err) {
     console.error('❌ Error al inicializar resultados:', err);
     res.status(500).json({ error: 'Error al inicializar los resultados' });
   }
 });
-
 app.post('/api/sincronizar-resultados-confirmados', async (req, res) => {
   const query = `
     UPDATE partidos p
