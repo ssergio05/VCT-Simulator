@@ -1,27 +1,57 @@
+
 require('dotenv').config();
+
 const path = require('path');
 const express = require('express');
 const mysql = require('mysql2/promise');
 const cors = require('cors');
 
 const app = express();
-const port = 3000;
+
+// Validate required database environment variables
+const requiredEnv = [
+  'MYSQLHOST',
+  'MYSQLUSER',
+  'MYSQLPASSWORD',
+  'MYSQLDATABASE'
+];
+
+const missingEnv = requiredEnv.filter(
+  (key) => !process.env[key]
+);
+
+if (missingEnv.length > 0) {
+  console.error(
+    `Missing environment variables: ${missingEnv.join(', ')}`
+  );
+  process.exit(1);
+}
+
+// Server configuration
+const port = Number(process.env.PORT || 3000);
+const mysqlPort = Number(process.env.MYSQLPORT || 3306);
+
+if (!Number.isInteger(port) || port <= 0 ||
+    !Number.isInteger(mysqlPort) || mysqlPort <= 0) {
+  throw new Error('Invalid server or MySQL port configuration.');
+}
 
 app.use(cors());
 app.use(express.json());
 app.use(express.static(path.join(__dirname, 'Frontend')));
 
-// Crear un pool de conexiones
+// MySQL connection pool
 const pool = mysql.createPool({
-  host: process.env.MYSQLHOST || 'localhost',
-  user: process.env.MYSQLUSER || 'root',
-  password: process.env.MYSQLPASSWORD || '#010jQ164',
-  database: process.env.MYSQLDATABASE || 'vct_emea_simulator',
-  port: process.env.MYSQLPORT ? parseInt(process.env.MYSQLPORT) : 3306,
+  host: process.env.MYSQLHOST,
+  user: process.env.MYSQLUSER,
+  password: process.env.MYSQLPASSWORD,
+  database: process.env.MYSQLDATABASE,
+  port: mysqlPort,
   waitForConnections: true,
   connectionLimit: 10,
   queueLimit: 0
 });
+
 
 
 
